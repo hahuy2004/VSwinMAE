@@ -16,8 +16,3 @@ The original RGB files remain in the repository root (not the AI01 pipeline).
 1. Install its separate environment from `requirements.txt`.
 2. Open `train.py` and fill in the dataset path. There should be at least one category folder under this path. The data for training is stored in the category folder.
 3. From the repository root, run `python train.py`.
-
-### Dataset
-The paper utilizes two datasets: 
-- Parotid gland segmentation dataset;
-- [BTCV dataset](https://www.synapse.org/Synapse:syn3193805/wiki/217789).
