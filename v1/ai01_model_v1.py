@@ -6,14 +6,11 @@ backbone output normalization. It is not a reproduction of the paper's decoder.
 The exported encoder has no SSL-only parameters or custom forward methods.
 """
 
-import math
-
 import torch
 from torch import nn
 from transformers import SwinBackbone, SwinConfig
-from transformers.models.swin.modeling_swin import SwinStage
 
-from utils.ai01_layers import PatchExpansion
+from utils.ai01_decoder import ReconstructionDecoder
 from utils.ai01_targets import DEFAULT_TARGET_Z, validate_target_z
 
 
@@ -32,36 +29,6 @@ def ai01_swin_config(image_size=256):
         drop_path_rate=0.3, use_absolute_embeddings=False,
         out_features=STAGE_NAMES,
     )
-
-
-class ReconstructionDecoder(nn.Module):
-    def __init__(self, config, depth=2):
-        super().__init__()
-        self.expansions = nn.ModuleList()
-        self.stages = nn.ModuleList()
-        for index in (2, 1, 0):
-            dim = config.embed_dim * 2 ** index
-            self.expansions.append(PatchExpansion(2 * dim))
-            grid = config.image_size // config.patch_size // 2 ** index
-            self.stages.append(SwinStage(
-                config, dim=dim, input_resolution=(grid, grid), depth=depth,
-                num_heads=config.num_heads[index], drop_path=[0.0] * depth,
-                downsample=None,
-            ))
-        self.norm = nn.LayerNorm(config.embed_dim, eps=config.layer_norm_eps)
-        self.prediction = nn.Linear(config.embed_dim, config.patch_size ** 2 * config.num_channels)
-
-    def forward(self, feature_maps):
-        x = feature_maps[-1].permute(0, 2, 3, 1).contiguous()
-        for expand, stage, skip in zip(self.expansions, self.stages, reversed(feature_maps[:-1])):
-            x = expand(x)
-            x = (x + skip.permute(0, 2, 3, 1)) / math.sqrt(2.0)
-            batch, height, width, channels = x.shape
-            # HF handles padding for 64x64/window7, unlike the original RGB decoder.
-            x = stage(x.reshape(batch, height * width, channels), (height, width),
-                      always_partition=True)[0]
-            x = x.reshape(batch, height, width, channels)
-        return self.prediction(self.norm(x.flatten(1, 2)))
 
 
 class AI01SwinMAE(nn.Module):

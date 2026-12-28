@@ -129,6 +129,11 @@ def log_progress(record, step_log=None, logger=None):
             stream.write(json.dumps({"time_utc": datetime.now(timezone.utc).isoformat(), **record}) + "\n")
 
 
+def frame_count(images):
+    """Number of frames: B for [B, Z, H, W] images, B*T for [B, T, Z, H, W] clips."""
+    return images.shape[0] * images.shape[1] if images.ndim == 5 else images.shape[0]
+
+
 def train_epoch(model, loader, optimizer, scaler, device, args, epoch, use_amp,
                 logger=None, step_log=None, learning_monitor=None):
     model.train()
@@ -166,8 +171,8 @@ def train_epoch(model, loader, optimizer, scaler, device, args, epoch, use_amp,
                 learning_monitor.finish_update(update, total_updates, index + 1, gradients,
                                                scale_before, scaler.get_scale() if scaler.is_enabled() else None)
             optimizer.zero_grad(set_to_none=True)
-        total += loss.item() * images.shape[0]
-        samples += images.shape[0]
+        total += loss.item() * frame_count(images)
+        samples += frame_count(images)
         if index == 0 or (index + 1) % args.log_freq == 0 or index + 1 == steps:
             elapsed = time.perf_counter() - started
             log_progress({
@@ -200,10 +205,12 @@ def validate(model, loader, device, seed, use_amp, epoch=0, log_freq=20,
                 raise ValueError("Intensity reconstruction metrics do not support norm_pix_loss targets")
             if tuple(reconstruction_monitor.target_z) != tuple(getattr(model, "target_z", reconstruction_monitor.target_z)):
                 raise ValueError("Metric target_z must match the model's supervised Z")
-            reconstruction_monitor.update(images, model.unpatchify(prediction), mask,
-                                          model.config.patch_size, samples, seed)
-        total += loss.item() * images.shape[0]
-        samples += images.shape[0]
+            # Video models merge B*T so that every frame is scored like a single image.
+            scored = (model.metric_inputs(images, prediction, mask) if hasattr(model, "metric_inputs")
+                      else (images, model.unpatchify(prediction), mask))
+            reconstruction_monitor.update(*scored, model.config.patch_size, samples, seed)
+        total += loss.item() * frame_count(images)
+        samples += frame_count(images)
         if index == 0 or (index + 1) % log_freq == 0 or index + 1 == len(loader):
             elapsed = time.perf_counter() - started
             log_progress({
@@ -225,10 +232,46 @@ def dataset_signature(dataset):
     return hashlib.sha256("\n".join(map(str, dataset.files)).encode("utf-8")).hexdigest()
 
 
+def build_image_data(args, preprocessing, generator, device, logger):
+    """Default single-frame data; returns train dataset/loader and optional validation pair."""
+    dataset = AI01UnlabelledDataset(
+        data_path=args.data_path, manifest=args.manifest, preprocessing=preprocessing,
+        array_layout=args.array_layout, augment=not args.no_augment,
+    )
+    # Fail early on format errors, before allocating the model/GPU.
+    sample = dataset[0]
+    logger.info("Images=%s, first tensor=%s, sampling=%s", len(dataset), tuple(sample.shape), args.sampling)
+    if args.manifest:
+        logger.info("Train manifest: %s (relative image paths resolve from this file's parent)",
+                    Path(args.manifest).resolve())
+    sampler = dataset.well_balanced_sampler(generator) if args.sampling == "well" else None
+    loader = DataLoader(
+        dataset, batch_size=args.batch_size, sampler=sampler, shuffle=sampler is None,
+        num_workers=args.num_workers, pin_memory=device.type == "cuda", drop_last=False,
+        generator=generator, worker_init_fn=seed_worker,
+    )
+    validation_loader = None
+    validation_dataset = None
+    if args.val_manifest:
+        validation_dataset = AI01UnlabelledDataset(
+            manifest=args.val_manifest, preprocessing=preprocessing,
+            array_layout=args.array_layout, augment=False,
+        )
+        ensure_disjoint_wells(dataset, validation_dataset)
+        validation_loader = DataLoader(validation_dataset, batch_size=args.batch_size, shuffle=False)
+        logger.info("Validation images=%s, manifest=%s", len(validation_dataset), Path(args.val_manifest).resolve())
+    return dataset, loader, validation_dataset, validation_loader
+
+
 def main(args, *, model_factory, encoder_exporter, encoder_loader, training_format,
          saved_config_reader, monitor_factory,
-         parameter_groups=None):
-    """Version-neutral loop; never constructs or imports a V1/V2 model itself."""
+         parameter_groups=None, data_builder=None, feature_view=None, extra_resume_settings=()):
+    """Version-neutral loop; never constructs or imports a V1/V2 model itself.
+
+    Optional video hooks: data_builder replaces build_image_data, feature_view maps
+    (model, validation dataset) to single-frame diagnostics, and extra_resume_settings
+    names additional CLI options that must not change on resume.
+    """
     validate_ssim_window(args.ssim_window)
     args.target_z = list(validate_target_z(args.target_z, DEFAULT_PREPROCESSING["num_channels"]))
     if args.image_size not in (224, 256):
@@ -271,32 +314,9 @@ def main(args, *, model_factory, encoder_exporter, encoder_loader, training_form
     generator = torch.Generator().manual_seed(args.seed)
     preprocessing = dict(DEFAULT_PREPROCESSING)
     preprocessing["image_size"] = args.image_size
-    dataset = AI01UnlabelledDataset(
-        data_path=args.data_path, manifest=args.manifest, preprocessing=preprocessing,
-        array_layout=args.array_layout, augment=not args.no_augment,
-    )
-    # Fail early on format errors, before allocating the model/GPU.
-    sample = dataset[0]
-    logger.info("Images=%s, first tensor=%s, sampling=%s", len(dataset), tuple(sample.shape), args.sampling)
-    if args.manifest:
-        logger.info("Train manifest: %s (relative image paths resolve from this file's parent)",
-                    Path(args.manifest).resolve())
-    sampler = dataset.well_balanced_sampler(generator) if args.sampling == "well" else None
-    loader = DataLoader(
-        dataset, batch_size=args.batch_size, sampler=sampler, shuffle=sampler is None,
-        num_workers=args.num_workers, pin_memory=device.type == "cuda", drop_last=False,
-        generator=generator, worker_init_fn=seed_worker,
-    )
-    validation_loader = None
-    validation_dataset = None
-    if args.val_manifest:
-        validation_dataset = AI01UnlabelledDataset(
-            manifest=args.val_manifest, preprocessing=preprocessing,
-            array_layout=args.array_layout, augment=False,
-        )
-        ensure_disjoint_wells(dataset, validation_dataset)
-        validation_loader = DataLoader(validation_dataset, batch_size=args.batch_size, shuffle=False)
-        logger.info("Validation images=%s, manifest=%s", len(validation_dataset), Path(args.val_manifest).resolve())
+    build_data = build_image_data if data_builder is None else data_builder
+    dataset, loader, validation_dataset, validation_loader = build_data(
+        args, preprocessing, generator, device, logger)
     model = model_factory(
         mask_ratio=args.mask_ratio, mask_group_size=args.mask_group_size,
         norm_pix_loss=args.norm_pix_loss, decoder_depth=args.decoder_depth,
@@ -332,7 +352,8 @@ def main(args, *, model_factory, encoder_exporter, encoder_loader, training_form
             raise ValueError("Resume dataset manifests do not match")
         # Permit changing output paths, device and worker count, but not the optimization schedule.
         for name in ("epochs", "batch_size", "accum_iter", "lr", "min_lr", "weight_decay",
-                     "warmup_epochs", "clip_grad", "sampling", "no_augment", "array_layout", "max_steps", "seed", "no_amp"):
+                     "warmup_epochs", "clip_grad", "sampling", "no_augment", "array_layout", "max_steps", "seed", "no_amp",
+                     *extra_resume_settings):
             if state["args"][name] != getattr(args, name):
                 raise ValueError(f"Resume setting differs: {name}")
         model.load_state_dict(state["model"], strict=True)
@@ -354,17 +375,20 @@ def main(args, *, model_factory, encoder_exporter, encoder_loader, training_form
         (output / "validation_files.txt").write_text(
             "\n".join(map(str, validation_dataset.files)) + "\n", encoding="utf-8"
         )
-    feature_logger = None
+    feature_logger, feature_model = None, model
     if args.feature_samples:
         if validation_dataset is None:
             logger.info("[features] Disabled: provide --val_manifest for fixed validation samples")
         else:
+            feature_dataset = validation_dataset
+            if feature_view is not None:
+                feature_model, feature_dataset = feature_view(model, validation_dataset)
             feature_logger = FeatureLogger(
-                model, validation_dataset, output, logger, samples=args.feature_samples,
+                feature_model, feature_dataset, output, logger, samples=args.feature_samples,
                 image_freq=args.feature_image_freq, mode=args.feature_mode, seed=args.seed,
             )
             feature_logger.initialize_baseline(
-                model, device, epoch=start_epoch, total_epochs=args.epochs,
+                feature_model, device, epoch=start_epoch, total_epochs=args.epochs,
                 origin="resume" if args.resume else "init_encoder" if args.init_encoder else "random_init",
                 resume_directory=Path(args.resume).parent if args.resume else None,
             )
@@ -400,7 +424,7 @@ def main(args, *, model_factory, encoder_exporter, encoder_loader, training_form
         if learning_monitor is not None:
             learning_monitor.end_epoch()
         if feature_logger is not None:
-            feature_logger.log_epoch(model, device, epoch + 1, args.epochs)
+            feature_logger.log_epoch(feature_model, device, epoch + 1, args.epochs)
         if (epoch + 1) % args.save_freq == 0 or epoch + 1 == args.epochs:
             logger.info("Saving full checkpoint and last encoder for epoch %s...", epoch + 1)
             atomic_save({

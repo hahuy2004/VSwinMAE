@@ -35,7 +35,7 @@ def parser():
     return result
 
 
-def main(args, *, model_factory, training_format, saved_config_reader):
+def main(args, *, model_factory, training_format, saved_config_reader, dataset_factory=None):
     validate_ssim_window(args.ssim_window)
     if args.batch_size < 1 or args.num_workers < 0 or args.log_freq < 1 or args.max_samples < 0:
         raise ValueError("Require batch_size/log_freq > 0 and num_workers/max_samples >= 0")
@@ -64,11 +64,16 @@ def main(args, *, model_factory, training_format, saved_config_reader):
     output = Path(args.output_dir)
     if output.exists() and any(output.iterdir()):
         raise FileExistsError("Evaluation output directory must be empty; never overwrite training logs")
-    dataset = AI01UnlabelledDataset(manifest=args.val_manifest, preprocessing=preprocessing,
-                                   array_layout=args.array_layout, augment=False)
-    original_count = len(dataset)
-    if args.max_samples:
-        dataset.files = dataset.files[:args.max_samples]
+    if dataset_factory is None:
+        dataset = AI01UnlabelledDataset(manifest=args.val_manifest, preprocessing=preprocessing,
+                                       array_layout=args.array_layout, augment=False)
+        original_count = len(dataset)
+        if args.max_samples:
+            dataset.files = dataset.files[:args.max_samples]
+    else:
+        # Video hook: returns clips plus the frame count before --max_samples.
+        dataset, original_count = dataset_factory(args, preprocessing)
+    frames = len(dataset.files)
     model = model_factory(**model_config)
     model.load_state_dict(state["model"], strict=True)
     epoch = state["epoch"]
@@ -80,7 +85,7 @@ def main(args, *, model_factory, training_format, saved_config_reader):
     loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers,
                         generator=torch.Generator().manual_seed(0))
     context = {
-        "scope": "full_validation" if len(dataset) == original_count else "first_n_samples_smoke_test",
+        "scope": "full_validation" if frames == original_count else "first_n_samples_smoke_test",
         "checkpoint": str(Path(args.checkpoint).resolve()), "manifest": str(Path(args.val_manifest).resolve()),
         "original_manifest_frames": original_count, "batch_size": args.batch_size, "device": str(device),
         "amp": use_amp, "dataset_signature": dataset_signature(dataset),
@@ -89,10 +94,10 @@ def main(args, *, model_factory, training_format, saved_config_reader):
     monitor = ReconstructionMetricLogger(dataset.files, preprocessing, output, logger, args.ssim_window, context,
                                         target_z=model.target_z)
     losses = {}
-    logger.info("Evaluation only: epoch=%s frames=%s/%s mask_seeds=%s scope=%s", epoch, len(dataset), original_count, seeds, context["scope"])
+    logger.info("Evaluation only: epoch=%s frames=%s/%s mask_seeds=%s scope=%s", epoch, frames, original_count, seeds, context["scope"])
     logger.info("Input: all 11 Z; checkpoint supervised Z=%s; evaluating Z=%s", checkpoint_target_z, list(model.target_z))
     for seed in seeds:
-        logger.info("Evaluating mask seed=%s over ALL %s selected frames", seed, len(dataset))
+        logger.info("Evaluating mask seed=%s over ALL %s selected frames", seed, frames)
         losses[str(seed)] = validate(model, loader, device, seed, use_amp, epoch=epoch - 1,
                                     log_freq=args.log_freq, logger=logger, step_log=output / "steps.jsonl",
                                     reconstruction_monitor=monitor)

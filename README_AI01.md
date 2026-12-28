@@ -30,12 +30,14 @@ Swin-MAE/
 │   ├── ai01_verify_v2.py
 │   ├── ai01_colab_v2.ipynb
 │   └── README.md
+├── video_v1/                   # Video Swin V1 MAE trên chuỗi [B, T, 11, H, W]; xem video_v1/README.md
 ├── utils/
 │   ├── ai01_data.py            # Đọc NPY, crop, normalize, chia well
 │   ├── ai01_targets.py         # Chọn Z giám sát; chung cho cả V1/V2
 │   ├── ai01_metrics.py         # Masked PSNR/SSIM/MAE/RMSE/gradient MAE
 │   ├── ai01_features.py        # Thống kê/ảnh feature và baseline
 │   ├── ai01_layers.py          # PatchExpansion trung lập kiến trúc
+│   ├── ai01_decoder.py         # Decoder tái tạo Swin V1, chung cho v1 và video_v1
 │   ├── ai01_preprocessing.py   # Kiểm tra preprocessing khi transfer
 │   ├── ai01_learning.py        # Vòng ghi gradient/update diagnostics
 │   ├── ai01_train.py           # Vòng train/resume dùng chung
@@ -46,7 +48,7 @@ Swin-MAE/
 └── tests/
 ```
 
-`v1/` và `v2/` chỉ import `utils/` và thư viện ngoài, không import lẫn nhau.
+`v1/`, `v2/` và `video_v1/` chỉ import `utils/` và thư viện ngoài, không import lẫn nhau.
 `utils/` không import model/package phiên bản; entry point truyền model và hooks.
 Hai model vẫn khác attention/norm/position bias, không chia sẻ checkpoint cho nhau.
 Các file Swin-MAE RGB gốc và utility RGB vẫn ở vị trí cũ. Chỉ code AI01 được
