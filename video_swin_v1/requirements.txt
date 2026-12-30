@@ -1,0 +1,9 @@
+torch>=2.0
+timm>=0.9
+einops
+numpy
+matplotlib
+tensorboard
+# chỉ cần khi gắn vào Mask2Former (models/ai01_backbone.py)
+transformers
+scipy
