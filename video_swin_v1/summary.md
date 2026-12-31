@@ -15,7 +15,7 @@ Repo này pretrain không nhãn (SSL) backbone Video Swin trên ảnh timelapse 
 | **VSwin** | [`swin_transformer.py`](../references/Video-Swin-Transformer/mmaction/models/backbones/swin_transformer.py) của Video-Swin-Transformer | Code encoder |
 | **MAEv2** | [`references/VideoMAEv2/`](../references/VideoMAEv2/) | Code decoder, mask, dataset, vòng train |
 | **MAEv1** | [`references/VideoMAE/`](../references/VideoMAE/) | Chỉ lấy ý tưởng, không copy code (license cấm dùng thương mại) |
-| **AI01** | `Code/Limit/datasets/dataset.py` | Cách đọc mapping, bỏ frame, crop |
+| **AI01** | `dataset.py` | Cách đọc mapping, bỏ frame, crop |
 
 Cột "Mức kế thừa" trong bảng dưới:
 - **Kế thừa:** lấy từ ref, sửa ít hoặc không sửa.

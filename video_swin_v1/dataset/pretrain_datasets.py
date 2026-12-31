@@ -1,7 +1,7 @@
 # Nguồn:
 #   - references/VideoMAEv2/dataset/pretrain_datasets.py (MIT License): cấu trúc hai class,
 #     _sample_train_indices và get_frame_id_list.
-#   - Limit/datasets/dataset.py của AI01: cách đọc mapping file và bỏ ngẫu nhiên frame.
+#   - dataset.py của AI01: cách đọc mapping file và bỏ ngẫu nhiên frame.
 import json
 import os
 import random
