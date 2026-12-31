@@ -91,7 +91,7 @@ class PretrainTest(unittest.TestCase):
 
     def test_output_shape_loss_and_gradients(self):
         model = pretrain_videoswinmae_tiny_patch244_window877(all_frames=4)
-        images, mask = torch.randn(2, 11, 4, 256, 256), tube_mask(2, (2, 8, 8))
+        images, mask = torch.randn(2, 4, 11, 256, 256), tube_mask(2, (2, 8, 8))
         labels = get_labels(images, ~mask, 32, 2, True)
         outputs = model(images, mask, ~mask)
         self.assertEqual(tuple(outputs.shape), (2, 2 * 48, 11 * 2 * 32 * 32))
@@ -104,9 +104,9 @@ class PretrainTest(unittest.TestCase):
 
     @torch.no_grad()
     def test_masked_pixels_never_leak(self):
-        images, mask = torch.randn(1, 11, 4, 256, 256), tube_mask(1, (2, 8, 8))
-        pixel = mask.reshape(1, 1, 2, 8, 8)
-        for dim, repeat in ((2, 2), (3, 32), (4, 32)):
+        images, mask = torch.randn(1, 4, 11, 256, 256), tube_mask(1, (2, 8, 8))
+        pixel = mask.reshape(1, 2, 1, 8, 8)
+        for dim, repeat in ((1, 2), (3, 32), (4, 32)):
             pixel = pixel.repeat_interleave(repeat, dim)
         noise = torch.randn_like(images)
         before = self.model(images, mask)
@@ -116,25 +116,25 @@ class PretrainTest(unittest.TestCase):
         self.assertFalse(torch.allclose(visible_changed, before))
 
     def test_labels_are_pixels_of_the_masked_cube(self):
-        images = torch.randn(1, 11, 4, 256, 256)
+        images = torch.randn(1, 4, 11, 256, 256)
         mask = torch.zeros(1, 2, 8, 8, dtype=torch.bool)
         mask[0, 1, 2, 5] = True
         mask = mask.flatten(1)
         labels = get_labels(images, ~mask, 32, 2, False)
-        cube = images[0, :, 2:4, 64:96, 160:192]
+        cube = images[0, 2:4, :, 64:96, 160:192]
         from dataset.pretrain_datasets import AI01_MEAN, AI01_STD
-        expected = (cube * AI01_STD + AI01_MEAN).permute(1, 2, 3, 0).reshape(1, 1, -1)
+        expected = (cube * AI01_STD + AI01_MEAN).permute(0, 2, 3, 1).reshape(1, 1, -1)
         torch.testing.assert_close(labels, expected)
 
     @torch.no_grad()
     def test_decoder_masking_and_tubelet_one(self):
-        images, mask = torch.randn(1, 11, 4, 256, 256), tube_mask(1, (2, 8, 8))
+        images, mask = torch.randn(1, 4, 11, 256, 256), tube_mask(1, (2, 8, 8))
         decode_mask = torch.ones_like(mask)
         decode_mask[:, ::2] = False
         self.assertEqual(self.model(images, mask, decode_mask).shape[1], 64)
         model = pretrain_videoswinmae_tiny_patch244_window877(all_frames=2, tubelet_size=1).eval()
         mask = tube_mask(1, (2, 8, 8))
-        self.assertEqual(tuple(model(images[:, :, :2], mask).shape), (1, 96, 11 * 32 * 32))
+        self.assertEqual(tuple(model(images[:, :2], mask).shape), (1, 96, 11 * 32 * 32))
 
 
 class BackboneTest(unittest.TestCase):
@@ -218,7 +218,7 @@ class PipelineTest(unittest.TestCase):
             train, val = build_pretraining_dataset(by_mapping), build_validation_dataset(by_mapping)
             random.seed(0)
             for i in range(len(train)):  # gồm một well ảnh 600 và một well ngắn hơn clip
-                self.assertEqual(tuple(train[i][0].shape), (11, 4, 256, 256))
+                self.assertEqual(tuple(train[i][0].shape), (4, 11, 256, 256))
             self.assertEqual(train.get_frame_id_list(3, [1], [0] * 4), [0, 1, 2, 2])
             torch.testing.assert_close(val[0][0], val[0][0])
             np.testing.assert_array_equal(val[0][1], val[0][1])
@@ -251,7 +251,7 @@ class PipelineTest(unittest.TestCase):
             with torch.no_grad():
                 # Không che gì: stage 4 của backbone phải trùng encoder lúc pretrain.
                 nothing_masked = torch.zeros(1, 2 * 64, dtype=torch.bool)
-                expected = model.encoder(clip.transpose(0, 1)[None], nothing_masked)
+                expected = model.encoder(clip[None], nothing_masked)
                 actual = backbone(clip).feature_maps[3][::2].flatten(2).transpose(1, 2)
             # eps của LayerNorm giống nhau nên chỉ lệch do làm tròn
             torch.testing.assert_close(actual.reshape(1, 128, 768), expected, rtol=1e-4, atol=1e-4)

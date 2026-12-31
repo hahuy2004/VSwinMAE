@@ -10,12 +10,12 @@ Các shape dùng cấu hình mặc định: 32 frame, ảnh 256×256, 11 lát Z,
 
 ```text
         32 file .npy, mỗi file (11, 400, 400, 1)
-                          │ cắt giữa 256, chuẩn hóa, xếp chuỗi, đổi trục
+                          │ cắt giữa 256, chuẩn hóa, xếp chuỗi
                           ▼
    ┌─────────────────────────────────────────────┐
-   │ INPUT  (1, 11, 32, 256, 256)                ├──────────────────────────┐
+   │ INPUT  (1, 32, 11, 256, 256)                ├──────────────────────────┐
    └──────────────────────┬──────────────────────┘                          │
-                          │ Conv3d 2×4×4: 2 frame gộp thành 1 mốc           │
+                          │ đổi trục, Conv3d 2×4×4: 2 frame gộp thành 1 mốc │
                           ▼                                                 │
    ┌─────────────────────────────────────────────┐                          │
    │ 16 mốc × 64×64 token × 96 kênh              │                          │
@@ -137,11 +137,10 @@ Toàn bộ nằm trong `dataset/pretrain_datasets.py`, riêng mask do `dataset/m
                           ▼
         Lật / xoay 90°, giống nhau cho mọi frame và mọi Z   [chỉ train]
         Chia 255, chuẩn hóa mean/std
-        Đổi trục               (11, 32, 256, 256)
                           │
           ┌───────────────┴───────────────┐
           ▼                               ▼
-   clip (11, 32, 256, 256)      mask trên lưới 16×8×8 = 1024 ô
+   clip (32, 11, 256, 256)      mask trên lưới 16×8×8 = 1024 ô
                                 1 ô = 2 frame × 32×32 pixel
                                 che 768 ô, giữ 256 ô
                                 các mốc thời gian che cùng vị trí (tube)
@@ -150,13 +149,13 @@ Toàn bộ nằm trong `dataset/pretrain_datasets.py`, riêng mask do `dataset/m
 ## A2. Từ clip đến loss (pretrain)
 
 ```text
- clip (B, 11, 32, 256, 256)                         mask (B, 1024)
+ clip (B, 32, 11, 256, 256)                         mask (B, 1024)
    │                                                      │
    ├───────────────────────────────┐                      │
    ▼                               │                      │
  ENCODER  swin_transformer.py + modeling_pretrain.py      │
  ┌─────────────────────────────────┼──────────────┐       │
- │ Patch embed 2×4×4               │              │       │
+ │ Đổi trục, patch embed 2×4×4     │              │       │
  │   (B, 96, 16, 64, 64)           │              │       │
  │        ▼                        │              │       │
  │ Token bị che ─► mask_token  ◄───┼──────────────┼───────┤
@@ -220,7 +219,13 @@ Lúc này không che và không có decoder.
  T/2 mốc:       96×64×64   192×32×32   384×16×16    768×8×8
                    │           │           │           │
                    ▼           ▼           ▼           ▼
- ai01_backbone.py: đưa T/2 mốc về T frame, rồi LayerNorm
+ ai01_backbone.py: ConvTranspose3d, kernel = stride = (2, 1, 1)
+                   mỗi stage một lớp riêng, đưa T/2 mốc về T frame
+                   │           │           │           │
+ T frame:       96×64×64   192×32×32   384×16×16    768×8×8
+                   │           │           │           │
+                   ▼           ▼           ▼           ▼
+ ai01_backbone.py: gộp B và T thành một chiều, LayerNorm từng stage
                    │           │           │           │
                    ▼           ▼           ▼           ▼
  Đầu ra:  (T,96,64,64) (T,192,32,32) (T,384,16,16) (T,768,8,8)
@@ -230,6 +235,20 @@ Lúc này không che và không có decoder.
 ```
 
 Nếu đầu vào có `B` clip thì chiều đầu của 4 feature map là `B*T`.
+
+**Bước đưa T/2 về T (`ConvTranspose3d`), ví dụ với 32 frame:**
+
+| Stage | Trước | Sau `ConvTranspose3d` | Đầu ra cho Mask2Former |
+|---|---|---|---|
+| 1 | (1, 96, **16**, 64, 64) | (1, 96, **32**, 64, 64) | (32, 96, 64, 64) |
+| 2 | (1, 192, **16**, 32, 32) | (1, 192, **32**, 32, 32) | (32, 192, 32, 32) |
+| 3 | (1, 384, **16**, 16, 16) | (1, 384, **32**, 16, 16) | (32, 384, 16, 16) |
+| 4 | (1, 768, **16**, 8, 8) | (1, 768, **32**, 8, 8) | (32, 768, 8, 8) |
+
+- **Vì sao cần:** token 2×4×4 gộp 2 frame thành 1 mốc, còn Mask2Former cần feature cho từng frame.
+- **Cách làm:** mỗi mốc tách lại thành 2 frame. Chỉ trục thời gian thay đổi; số kênh, H và W giữ nguyên.
+- **Khởi tạo:** ban đầu 2 frame trong cặp nhận cùng một feature; khi fine-tune, lớp này học cách tách chúng ra.
+- **Chỉ có khi gắn vào v4.** Lúc pretrain không có lớp này nên nó chưa được pretrain, không được đóng băng khi fine-tune.
 
 ---
 
@@ -308,7 +327,7 @@ run_mae_pretraining.py
 ```text
 PretrainVideoSwinTransformer.forward()              modeling_pretrain.py
 ├─ encoder: PretrainVideoSwinTransformerEncoder     modeling_pretrain.py
-│    ├─ PatchEmbed3D                                swin_transformer.py
+│    ├─ đổi trục, PatchEmbed3D                      swin_transformer.py
 │    ├─ thay token bị che bằng mask_token           modeling_pretrain.py
 │    ├─ BasicLayer × 4 stage                        swin_transformer.py
 │    │    ├─ SwinTransformerBlock3D × (2, 2, 6, 2)

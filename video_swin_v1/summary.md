@@ -198,8 +198,8 @@ test_video_swin_mae.py
 Ví dụ với 32 frame, ảnh 256×256, batch B:
 
 ```text
-txt / mapping ─► well ─► 32 frame .npy ─► clip (B, 11, 32, 256, 256)
-  ─► patch embed 2×4×4 ─► che 75% bằng mask_token
+txt / mapping ─► well ─► 32 frame .npy ─► clip (B, 32, 11, 256, 256)
+  ─► đổi trục, patch embed 2×4×4 ─► che 75% bằng mask_token
   ─► 4 stage Video Swin ─► 1024 token, giữ 256 token không bị che
   ─► decoder ViT ─► tái tạo 768 ô bị che ─► MSE với pixel gốc đã chuẩn hóa
 ```

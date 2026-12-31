@@ -42,11 +42,11 @@ def main():
     ori_img = img * AI01_STD + AI01_MEAN  # in [0, 1]
     t, h, w = args.window_size
     p0, p = args.tubelet_size, args.patch_size[0]
-    to_patch = 'b c (t p0) (h p1) (w p2) -> b (t h w) (p0 p1 p2) c'
-    to_image = 'b (t h w) (p0 p1 p2) c -> b c (t p0) (h p1) (w p2)'
+    to_patch = 'b (t p0) c (h p1) (w p2) -> b (t h w) (p0 p1 p2) c'
+    to_image = 'b (t h w) (p0 p1 p2) c -> b (t p0) c (h p1) (w p2)'
     size = dict(t=t, h=h, w=w, p0=p0, p1=p, p2=p)
     patches = rearrange(ori_img, to_patch, p0=p0, p1=p, p2=p)
-    pred = rearrange(outputs, 'b n (p c) -> b n p c', c=img.shape[1])
+    pred = rearrange(outputs, 'b n (p c) -> b n p c', c=img.shape[2])
     if args.normlize_target:
         # Notice: To visualize the reconstruction video, we add the predict and
         # the original mean and var of each patch.
@@ -59,11 +59,11 @@ def main():
 
     rows = [('goc', ori_img), ('bi che', rearrange(masked, to_image, **size)),
             ('tai tao', rearrange(rec, to_image, **size))]
-    shown = np.linspace(0, img.shape[2] - 1, opts.num_show).round().astype(int)
+    shown = np.linspace(0, img.shape[1] - 1, opts.num_show).round().astype(int)
     fig, axes = plt.subplots(3, len(shown), figsize=(2.6 * len(shown), 8), squeeze=False)
     for row, (name, video) in zip(axes, rows):
         for axis, frame in zip(row, shown):
-            axis.imshow(video[0, opts.z, int(frame)].cpu().clamp(0, 1), cmap='gray', vmin=0, vmax=1)
+            axis.imshow(video[0, int(frame), opts.z].cpu().clamp(0, 1), cmap='gray', vmin=0, vmax=1)
             axis.set_title('%s, frame %d' % (name, frame), fontsize=9)
             axis.axis('off')
     fig.suptitle('%s, Z%02d' % (dataset.clips[opts.index][0], opts.z))

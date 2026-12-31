@@ -16,8 +16,8 @@ thay backbone Swin 2D trong Mask2Former (notebook v4). Folder này độc lập,
 
 ```text
 Pretrain
-clip [B, 11, 32, 256, 256]
-  → patch_embed 2×4×4            [B, 96, 16, 64, 64]
+clip [B, 32, 11, 256, 256]       (frame trước, Z sau, như đầu vào của AI01)
+  → đổi trục, patch_embed 2×4×4  [B, 96, 16, 64, 64]
   → thay token bị che bằng mask_token
   → Video Swin 4 stage           [B, 768, 16, 8, 8]
   → chỉ giữ token nhìn thấy  →  decoder VideoMAE  →  pixel của ô bị che (2×32×32×11)

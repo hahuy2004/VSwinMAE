@@ -30,7 +30,7 @@ def get_labels(images, decode_masked_pos, patch_size, tubelet_size,
     if normlize_target:
         images_squeeze = rearrange(
             unnorm_images,
-            'b c (t p0) (h p1) (w p2) -> b (t h w) (p0 p1 p2) c',
+            'b (t p0) c (h p1) (w p2) -> b (t h w) (p0 p1 p2) c',
             p0=tubelet_size,
             p1=patch_size,
             p2=patch_size)
@@ -42,7 +42,7 @@ def get_labels(images, decode_masked_pos, patch_size, tubelet_size,
     else:
         images_patch = rearrange(
             unnorm_images,
-            'b c (t p0) (h p1) (w p2) -> b (t h w) (p0 p1 p2 c)',
+            'b (t p0) c (h p1) (w p2) -> b (t h w) (p0 p1 p2 c)',
             p0=tubelet_size,
             p1=patch_size,
             p2=patch_size)

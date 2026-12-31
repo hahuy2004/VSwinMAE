@@ -39,7 +39,7 @@ class DataAugmentationForVideoSwinMAE(object):
                     'Unsupported decoder masking strategy type.')
 
     def __call__(self, images):
-        """ images: uint8 [T, Z, H, W] -> float [Z, T, H, W] và hai mask. """
+        """ images: uint8 [T, Z, H, W] -> float [T, Z, H, W] và hai mask. """
         # AI01: phôi không có chiều cố định nên lật/xoay 90 độ thay cho GroupMultiScaleCrop.
         # Cùng một phép biến đổi cho mọi frame và mọi slice Z.
         if self.train:
@@ -50,7 +50,7 @@ class DataAugmentationForVideoSwinMAE(object):
             images = np.rot90(images, random.randrange(4), axes=(-2, -1))
         process_data = torch.from_numpy(np.ascontiguousarray(images)).float()
         process_data = (process_data / 255. - AI01_MEAN) / AI01_STD
-        process_data = process_data.transpose(0, 1).contiguous()
+        # Giữ thứ tự [T, Z, H, W] như đầu vào của AI01; encoder tự đổi trục cho Conv3d.
 
         encoder_mask_map = self.encoder_mask_map_generator()
         if hasattr(self, 'decoder_mask_map_generator'):

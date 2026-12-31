@@ -50,8 +50,8 @@ class PretrainVideoSwinTransformerEncoder(SwinTransformer3D):
         trunc_normal_(self.mask_token, std=.02)
 
     def forward(self, x, mask):
-        """ x: [B, 11, T, H, W]; mask: [B, N], True = bị che, N = số token của stage 4. """
-        x = self.patch_embed(x)  # [B, C, D, H/4, W/4]
+        """ x: [B, T, 11, H, W] như đầu vào của AI01; mask: [B, N], True = bị che, N = số token của stage 4. """
+        x = self.patch_embed(rearrange(x, 'b t c h w -> b c t h w'))  # [B, C, D, H/4, W/4]
         B, _, D, H, W = x.shape
 
         s = self.mask_stride
